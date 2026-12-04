@@ -1,0 +1,7 @@
+flask>=3.0.0
+flask-cors>=4.0.0
+pillow>=10.0.0
+numpy>=1.26.0
+opencv-python-headless>=4.9.0
+# Instale o TensorFlow para carregar o modelo treinado (.keras) gerado na Parte 2:
+# tensorflow>=2.16.0

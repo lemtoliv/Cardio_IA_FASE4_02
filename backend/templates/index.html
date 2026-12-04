@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CardioIA — Assistente Cardiológico Virtual (Fase 4)</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="heart-badge" aria-hidden="true">❤</span>
+        <div>
+          <h1>CardioIA</h1>
+          <p>Fase 4 — Assistente Cardiológico Virtual por Visão Computacional</p>
+        </div>
+      </div>
+      <div class="status-pill {{ 'pill-keras' if inference_mode == 'keras_cnn' else 'pill-demo' }}">
+        <span class="dot"></span>
+        {{ 'Modelo CNN Ativo' if inference_mode == 'keras_cnn' else 'Modo Demonstração' }}
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-grid">
+    <section class="card upload-card">
+      <h2>1. Enviar Radiografia de Tórax</h2>
+      <p class="subtitle">
+        Selecione uma imagem médica (PNG ou JPG) para pré-processamento automático (CLAHE + 224×224) e classificação de <strong>Cardiomegalia</strong>.
+      </p>
+
+      <label for="imageInput" class="dropzone" id="dropzone">
+        <input type="file" id="imageInput" accept="image/png, image/jpeg" hidden />
+        <div id="placeholder">
+          <div class="upload-icon">🩻</div>
+          <strong>Clique para selecionar ou arraste a imagem aqui</strong>
+          <span>Formatos aceitos: PNG, JPG (máx. 10 MB)</span>
+        </div>
+        <img id="previewImage" alt="Pré-visualização da radiografia" hidden />
+      </label>
+
+      <div class="actions">
+        <button id="analyzeBtn" class="btn-primary" disabled>Analisar Radiografia</button>
+        <button id="clearBtn" class="btn-secondary" hidden>Limpar</button>
+      </div>
+
+      <p class="model-meta">Motor atual: <code>{{ model_name }}</code></p>
+    </section>
+
+    <section class="card result-card">
+      <h2>2. Resultado da Análise Assistida</h2>
+
+      <div id="emptyState" class="empty-state">
+        <p>Envie uma radiografia ao lado e clique em <strong>Analisar Radiografia</strong> para visualizar o diagnóstico simulado, confiança do modelo e orientações clínicas.</p>
+      </div>
+
+      <div id="loadingState" class="loading-state" hidden>
+        <div class="spinner"></div>
+        <p>Aplicando pré-processamento e executando inferência na CNN...</p>
+      </div>
+
+      <div id="resultContent" hidden>
+        <div id="resultBanner" class="result-banner">
+          <span class="result-tag" id="riskBadge">Risco</span>
+          <h3 id="resultLabel">—</h3>
+          <p id="resultClassCode" class="class-code"></p>
+        </div>
+
+        <div class="metrics-row">
+          <div class="metric-box">
+            <span>Confiança da Predição</span>
+            <strong id="confidenceValue">—</strong>
+          </div>
+          <div class="metric-box">
+            <span>Prob. Cardiomegalia</span>
+            <strong id="probCardio">—</strong>
+          </div>
+          <div class="metric-box">
+            <span>Prob. Normal</span>
+            <strong id="probNormal">—</strong>
+          </div>
+        </div>
+
+        <div class="bar-wrapper">
+          <div class="bar-labels">
+            <span>Normal</span>
+            <span>Cardiomegalia</span>
+          </div>
+          <div class="bar-track">
+            <div id="probBar" class="bar-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="recommendation-box">
+          <h4>Orientação Clínica Simulada</h4>
+          <p id="recommendationText"></p>
+        </div>
+
+        <div class="disclaimer-box" id="disclaimerText"></div>
+      </div>
+
+      <div id="errorBox" class="error-box" hidden></div>
+    </section>
+  </main>
+
+  <script>
+    const imageInput = document.getElementById('imageInput');
+    const dropzone = document.getElementById('dropzone');
+    const previewImage = document.getElementById('previewImage');
+    const placeholder = document.getElementById('placeholder');
+    const analyzeBtn = document.getElementById('analyzeBtn');
+    const clearBtn = document.getElementById('clearBtn');
+
+    const emptyState = document.getElementById('emptyState');
+    const loadingState = document.getElementById('loadingState');
+    const resultContent = document.getElementById('resultContent');
+    const errorBox = document.getElementById('errorBox');
+
+    let selectedFile = null;
+
+    function handleFile(file) {
+      if (!file) return;
+      selectedFile = file;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        previewImage.src = e.target.result;
+        previewImage.hidden = false;
+        placeholder.hidden = true;
+        analyzeBtn.disabled = false;
+        clearBtn.hidden = false;
+        errorBox.hidden = true;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    imageInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('dragover');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('dragover');
+      handleFile(e.dataTransfer.files[0]);
+    });
+
+    clearBtn.addEventListener('click', () => {
+      selectedFile = null;
+      imageInput.value = '';
+      previewImage.hidden = true;
+      placeholder.hidden = false;
+      analyzeBtn.disabled = true;
+      clearBtn.hidden = true;
+      resultContent.hidden = true;
+      errorBox.hidden = true;
+      emptyState.hidden = false;
+    });
+
+    analyzeBtn.addEventListener('click', async () => {
+      if (!selectedFile) return;
+
+      emptyState.hidden = true;
+      resultContent.hidden = true;
+      errorBox.hidden = true;
+      loadingState.hidden = false;
+      analyzeBtn.disabled = true;
+
+      const formData = new FormData();
+      formData.append('image', selectedFile);
+
+      try {
+        const res = await fetch('/api/predict', { method: 'POST', body: formData });
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao analisar a imagem.');
+        }
+
+        const banner = document.getElementById('resultBanner');
+        banner.className = 'result-banner ' + (data.is_cardiomegaly ? 'banner-alert' : 'banner-ok');
+
+        document.getElementById('riskBadge').textContent = `Risco ${data.risk_level}`;
+        document.getElementById('resultLabel').textContent = data.predicted_label_pt;
+        document.getElementById('resultClassCode').textContent = `Classe: ${data.predicted_class} | Modo: ${data.inference_mode}`;
+        document.getElementById('confidenceValue').textContent = `${data.confidence_percent}%`;
+        document.getElementById('probCardio').textContent = `${(data.probability_cardiomegaly * 100).toFixed(1)}%`;
+        document.getElementById('probNormal').textContent = `${(data.probability_normal * 100).toFixed(1)}%`;
+        document.getElementById('probBar').style.width = `${(data.probability_cardiomegaly * 100).toFixed(1)}%`;
+        document.getElementById('recommendationText').textContent = data.recommendation;
+        document.getElementById('disclaimerText').textContent = data.disclaimer;
+
+        loadingState.hidden = true;
+        resultContent.hidden = false;
+      } catch (err) {
+        loadingState.hidden = true;
+        errorBox.textContent = err.message;
+        errorBox.hidden = false;
+      } finally {
+        analyzeBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
